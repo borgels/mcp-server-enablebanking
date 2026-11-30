@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.7.1 (2026-11-30)
+
+Gateway: the check that withholds an answer holding a piece of the key no longer stops ordinary answers with a
+URL-encoded address, and finds more encoded copies of the key than before.
+
+- A piece of the key is now counted in characters of the key, not in the characters that write them. The check
+  looked for every six characters of the key's URL-encoded form too, and in that form "//" is "%2F%2F": six
+  characters that say two. A key whose content holds "//" (about one key in three) withheld any answer with a
+  URL-encoded address in it, such as the bank's sign-in address with the return address in it
+  (`https%3A%2F%2F...`), with "Withheld: the answer held text that matches the key". It also applied to session ids
+  and the consent helpers' values.
+- An encoded copy is found by reading the answer decoded instead: up to three layers of percent-encoding (any case),
+  JSON and JavaScript escapes and HTML character references undone, as redaction already reads text. Six characters
+  of the key in a row in any of those readings still withhold the answer. Before, only the key URL-encoded once with
+  upper-case hex or escaped for JSON was found; lower-case hex, double encoding, `\/` and HTML character references
+  of a piece of the key were not.
+
 ## 0.7.0 (2026-11-24)
 
 The whole account information part of Enable Banking's API, for both the standalone server and the embedded

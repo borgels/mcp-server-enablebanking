@@ -431,19 +431,36 @@ export class GatewayRedactor {
   }
 
   /**
-   * Adds a secret to the sink check only (`matches`): every piece of it, in
-   * every form, makes an output withheld. Redaction is not changed, so a
-   * session id is still matched whole there and account ids stay.
+   * Adds a secret to the sink check only (`matches`): every piece of FRAGMENT_LENGTH of its own characters makes an
+   * output withheld, however the output writes them. Redaction is not changed, so a session id is still matched whole
+   * there and account ids stay.
+   *
+   * Only the value as it is is cut into pieces, never an encoded form of it: a piece of the URL-encoded form can be
+   * almost all escape ("%2F%2F" is two characters of the value), so it would be found in any URL-encoded address.
+   * An encoded copy of the value is found instead by reading the output decoded (see matches).
    */
   watch(value: string | undefined): void {
     if (typeof value !== 'string') return;
-    for (const form of forms(value)) {
-      for (let i = 0; i + FRAGMENT_LENGTH <= form.length; i += 1) this.watched.add(form.slice(i, i + FRAGMENT_LENGTH));
-    }
+    for (let i = 0; i + FRAGMENT_LENGTH <= value.length; i += 1) this.watched.add(value.slice(i, i + FRAGMENT_LENGTH));
   }
 
-  /** Whether a text holds a piece of the key content or of a watched session id (the sink check). */
+  /**
+   * Whether a text holds a piece of the key content or of a watched secret (the sink check): FRAGMENT_LENGTH
+   * characters of the secret in a row, in the text as it is or in any reading of it (readings: up to
+   * MAX_DECODE_DEPTH layers of percent-encoding, JSON and JavaScript escapes and HTML character references undone,
+   * normalised, without the characters that are not seen). The length is counted in characters of the secret, not in
+   * the characters that write them, so "%2F%2F" is two and a URL-encoded address is not taken for a piece of the key.
+   */
   matches(text: string): boolean {
+    if (this.holdsPiece(text)) return true;
+    let found = false;
+    readings(text, view => {
+      if (!found && this.holdsPiece(view.text)) found = true;
+    });
+    return found;
+  }
+
+  private holdsPiece(text: string): boolean {
     for (let i = 0; i + FRAGMENT_LENGTH <= text.length; i += 1) {
       if (this.watched.has(text.slice(i, i + FRAGMENT_LENGTH))) return true;
     }

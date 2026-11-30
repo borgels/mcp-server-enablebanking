@@ -279,8 +279,13 @@ needs. The MCP server (one company per instance) applies this to errors.
 
 **What leaves a gateway holds no piece of the key.** This is checked at
 the sink, not inferred from our texts: every output is checked in its final
-form, and one that holds a piece of 6 characters of the key (or of one of
-its encoded forms) is replaced by a fixed fallback. The outputs are the tool
+form, and one that holds 6 characters of the key in a row is replaced by a
+fixed fallback. The characters are those of the key, wherever they stand:
+in the output as it is, or with up to three layers of percent-encoding,
+JSON and JavaScript escapes and HTML character references undone. They are
+counted as characters of the key, not as the characters that write them, so
+a URL-encoded address (`%2F%2F` is two characters) is not taken for a piece
+of a key that holds `//`. The outputs are the tool
 list, every tool result as a whole (outer fields such as `isError`
 included), the consent helpers' answers and errors, and construction errors. A result becomes a fixed
 "withheld" error, an audit record or line becomes a fixed one, and a
