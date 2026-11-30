@@ -82,7 +82,7 @@ const ENCODINGS: Array<[string, (value: string) => string]> = [
   ['every character percent-encoded', value => [...value].map(char => `%${char.charCodeAt(0).toString(16).padStart(2, '0')}`).join('')],
   ['URL-encoded twice', value => encodeURIComponent(encodeURIComponent(value))],
   ['inside a JSON string', value => JSON.stringify(value).slice(1, -1)],
-  ['with "/" escaped for JSON', value => value.replace(/\//g, '\\/')],
+  ['with "/" escaped for JSON', value => value.replace(/[\\/"]/g, char => `\\${char}`)],
   ['as HTML character references', value => [...value].map(char => `&#${char.charCodeAt(0)};`).join('')],
 ];
 
