@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.2 (2026-11-30)
+
+- CI and publish workflows check out the code with `persist-credentials: false`,
+  so the GitHub token is not left in the checkout. No change to the server itself.
+
 ## 0.7.1 (2026-11-30)
 
 Gateway: the check that withholds an answer holding a piece of the key no longer stops ordinary answers with a
