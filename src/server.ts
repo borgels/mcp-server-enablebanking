@@ -7,7 +7,7 @@ import { parseKey, SessionStore } from './enablebanking/store.js';
 import { registerTools } from './tools/enablebanking.js';
 
 /** Package version reported by the MCP server. Kept in sync with package.json (checked by a test). */
-export const VERSION = '0.7.1';
+export const VERSION = '0.7.2';
 
 /** One Bank per process: it holds what was learned about the consents, and the config never changes at runtime. */
 export function createBank(config: EnableBankingConfig = loadConfig(), client?: EnableBankingClient): Bank {
