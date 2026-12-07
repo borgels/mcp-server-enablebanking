@@ -28,12 +28,19 @@ import { decodeHTML } from 'entities/decode';
  *   not as a location. A location is only taken with decimals in both
  *   numbers (addLocation), and is found through COORDINATES alone, also in
  *   the form it was given in;
- * - for the key material, also every piece of it of FRAGMENT_LENGTH
- *   characters, so a part of the key is not left after a cut or an echo.
+ * - for the key material, also its other whole forms: its content without
+ *   PEM armour and whitespace, and the content as written between the armour.
  *   Session ids and authorization codes are matched whole: a session id is a
  *   UUID like the account ids the results must keep.
  * Errors also pass through the patterns below. Results are redacted as
  * values (redactDeep), before they are serialised.
+ *
+ * What goes back to the host (a result, its data, an error) is matched
+ * against whole secrets only: the bank's data is passed on as it came, and a
+ * text that only shares some characters with the key or a session id is
+ * ordinary data. Pieces of FRAGMENT_LENGTH characters are looked for only in
+ * what holds no text from a caller or a bank: our own fixed texts, the tool
+ * list and construction errors (GatewayRedactor.forRecords).
  */
 
 /**
@@ -53,7 +60,10 @@ export function overlapsMarker(value: string): boolean {
 
 /** Values shorter than this are not redacted by value (too likely to hit normal text). */
 export const MIN_SECRET_LENGTH = 8;
-/** Pieces of the key material this long or longer are redacted wherever they appear. */
+/**
+ * In our own fixed texts, the tool list and construction errors (GatewayRedactor.forRecords), pieces of the key
+ * material and of a session id this long or longer are looked for. Never in what goes back to the host.
+ */
 export const FRAGMENT_LENGTH = 6;
 /** Values nested deeper than this are replaced by redactDeep, never passed on. */
 export const MAX_REDACT_DEPTH = 64;
@@ -368,7 +378,16 @@ function tokenAddress(token: string): { key: string; start: number; end: number 
   return undefined;
 }
 
-export class GatewayRedactor {
+/** What redaction and the sink check need of a redactor: a GatewayRedactor, or its `forRecords` view. */
+export interface Redactor {
+  redact(text: string): string;
+  matches(text: string): boolean;
+}
+
+/** Any run of separators (SEPARATOR): taken out, a key written over several lines reads as its content. */
+const ANY_SEPARATORS = new RegExp(`${SEPARATOR}+`, 'gu');
+
+export class GatewayRedactor implements Redactor {
   /** IP addresses, by what they say (addressKey). */
   private readonly addresses = new Set<string>();
   /** Locations, as latitude and longitude. */
@@ -377,9 +396,29 @@ export class GatewayRedactor {
   private readonly values = new Map<string, boolean>();
   /** The values and every other way each of them reads, longest first; built when first needed. */
   private searched: Searched[] | undefined;
+  /** Pieces of the key content: redacted by forRecords only. */
   private readonly fragments = new Set<string>();
-  /** Pieces the sink check looks for: of the key content and of the call's session id, in every form. */
+  /** Whole values the sink check looks for: the key content and the call's session id. */
   private readonly watched = new Set<string>();
+  /** Watched values also looked for with every separator taken out: the key content, which a PEM writes over lines. */
+  private readonly watchedAcrossLines = new Set<string>();
+  /** Pieces of the watched values: looked for by forRecords only. */
+  private readonly watchedPieces = new Set<string>();
+
+  /**
+   * For what holds no text from a caller or a bank only (our own fixed texts, the tool list, construction errors):
+   * whole values, and every piece of FRAGMENT_LENGTH characters of the key content or of a watched value. Never for
+   * anything that goes back to the host with a bank's data or a caller's text in it.
+   */
+  readonly forRecords: Redactor = {
+    redact: text => {
+      let result = this.redactValues(text);
+      if (this.fragments.size > 0) result = this.redactFragments(result);
+      for (const [pattern, replacement] of PATTERNS) result = result.replace(pattern, replacement);
+      return result;
+    },
+    matches: text => this.matches(text) || this.matchesPiece(text),
+  };
 
   /** Adds a value, matched whole however it is written (see the top of this file). Short or empty values are ignored. */
   add(value: string | undefined): void {
@@ -419,39 +458,67 @@ export class GatewayRedactor {
   }
 
   /**
-   * Adds key material: the value as with add, and its content without
-   * PEM armour and whitespace, with every piece of FRAGMENT_LENGTH characters.
+   * Adds key material, matched whole in each of its forms: the value as with add, its content without PEM armour
+   * and whitespace, and the content as written between the armour (line breaks included). Pieces of the content are
+   * kept for forRecords only.
    */
   addKey(value: string): void {
     this.add(value);
-    const content = value.replace(/-----(BEGIN|END) [A-Z ]*-----/g, '').replace(/\s+/g, '');
+    const inner = value.replace(/-----(BEGIN|END) [A-Z ]*-----/g, '').trim();
+    this.add(inner);
+    const content = inner.replace(/\s+/g, '');
     this.add(content);
     for (let i = 0; i + FRAGMENT_LENGTH <= content.length; i += 1) this.fragments.add(content.slice(i, i + FRAGMENT_LENGTH));
     this.watch(content);
+    if (content) this.watchedAcrossLines.add(content);
   }
 
   /**
-   * Adds a secret to the sink check only (`matches`): every piece of FRAGMENT_LENGTH of its own characters makes an
-   * output withheld, however the output writes them. Redaction is not changed, so a session id is still matched whole
-   * there and account ids stay.
+   * Adds a secret to the sink check (`matches`): an output that holds the whole value, however the output writes it,
+   * is withheld. Redaction is not changed, so a session id is still matched whole there and account ids stay. Its
+   * pieces of FRAGMENT_LENGTH characters are looked for by forRecords only.
    *
    * Only the value as it is is cut into pieces, never an encoded form of it: a piece of the URL-encoded form can be
    * almost all escape ("%2F%2F" is two characters of the value), so it would be found in any URL-encoded address.
    * An encoded copy of the value is found instead by reading the output decoded (see matches).
    */
   watch(value: string | undefined): void {
-    if (typeof value !== 'string') return;
-    for (let i = 0; i + FRAGMENT_LENGTH <= value.length; i += 1) this.watched.add(value.slice(i, i + FRAGMENT_LENGTH));
+    if (typeof value !== 'string' || value === '') return;
+    this.watched.add(value);
+    for (let i = 0; i + FRAGMENT_LENGTH <= value.length; i += 1) this.watchedPieces.add(value.slice(i, i + FRAGMENT_LENGTH));
   }
 
   /**
-   * Whether a text holds a piece of the key content or of a watched secret (the sink check): FRAGMENT_LENGTH
-   * characters of the secret in a row, in the text as it is or in any reading of it (readings: up to
-   * MAX_DECODE_DEPTH layers of percent-encoding, JSON and JavaScript escapes and HTML character references undone,
-   * normalised, without the characters that are not seen). The length is counted in characters of the secret, not in
-   * the characters that write them, so "%2F%2F" is two and a URL-encoded address is not taken for a piece of the key.
+   * Whether a text holds the whole key content or a whole watched secret (the sink check), in the text as it is or
+   * in any reading of it (readings: up to MAX_DECODE_DEPTH layers of percent-encoding, JSON and JavaScript escapes
+   * and HTML character references undone, normalised, without the characters that are not seen); the key content
+   * also with every separator taken out, so a key written over several lines is found. Only the whole value is
+   * looked for: a text that only shares some characters with it is ordinary data.
    */
   matches(text: string): boolean {
+    if (this.watched.size === 0) return false;
+    if (this.holdsWhole(text)) return true;
+    let found = false;
+    readings(text, view => {
+      if (!found && this.holdsWhole(view.text)) found = true;
+    });
+    return found;
+  }
+
+  private holdsWhole(text: string): boolean {
+    for (const value of this.watched) if (text.includes(value)) return true;
+    if (this.watchedAcrossLines.size === 0) return false;
+    const joined = text.replace(ANY_SEPARATORS, '');
+    for (const value of this.watchedAcrossLines) if (joined.includes(value)) return true;
+    return false;
+  }
+
+  /**
+   * Whether a text holds FRAGMENT_LENGTH characters in a row of the key content or of a watched secret, as it is or
+   * in any reading of it. For forRecords only. The length is counted in characters of the secret, not in the
+   * characters that write them, so "%2F%2F" is two and a URL-encoded address is not taken for a piece of the key.
+   */
+  private matchesPiece(text: string): boolean {
     if (this.holdsPiece(text)) return true;
     let found = false;
     readings(text, view => {
@@ -462,7 +529,7 @@ export class GatewayRedactor {
 
   private holdsPiece(text: string): boolean {
     for (let i = 0; i + FRAGMENT_LENGTH <= text.length; i += 1) {
-      if (this.watched.has(text.slice(i, i + FRAGMENT_LENGTH))) return true;
+      if (this.watchedPieces.has(text.slice(i, i + FRAGMENT_LENGTH))) return true;
     }
     return false;
   }
@@ -474,7 +541,9 @@ export class GatewayRedactor {
     for (const address of this.addresses) copy.addresses.add(address);
     for (const location of this.locations) copy.locations.push(location);
     for (const fragment of this.fragments) copy.fragments.add(fragment);
-    for (const piece of this.watched) copy.watched.add(piece);
+    for (const value of this.watched) copy.watched.add(value);
+    for (const value of this.watchedAcrossLines) copy.watchedAcrossLines.add(value);
+    for (const piece of this.watchedPieces) copy.watchedPieces.add(piece);
     return copy;
   }
 
@@ -482,7 +551,7 @@ export class GatewayRedactor {
     return this.values.size;
   }
 
-  /** The values and the pieces of the key removed; no patterns. For results, which keep their account ids. */
+  /** The values removed, each whole in every form; no patterns. For results, which keep their account ids. */
   redactValues(text: string): string {
     let result = text;
     // Longest first, so a value containing another is removed whole.
@@ -491,8 +560,7 @@ export class GatewayRedactor {
       result = whole ? replaceWhole(result, value) : result.split(value).join('‹redacted›');
     }
     // Then the text as it reads decoded and re-spaced: what a value covers there is removed from the text itself.
-    result = this.redactReadings(result, searched);
-    return this.fragments.size === 0 ? result : this.redactFragments(result);
+    return this.redactReadings(result, searched);
   }
 
   /** The values held, and every other way each of them reads (decoded, re-spaced), longest first. */
@@ -563,7 +631,7 @@ export class GatewayRedactor {
     return out + text.slice(last);
   }
 
-  /** The values, the pieces of the key and the credential patterns removed. For errors. */
+  /** The values and the credential patterns removed. For errors. */
   redact(text: string): string {
     let result = this.redactValues(text);
     for (const [pattern, replacement] of PATTERNS) result = result.replace(pattern, replacement);
@@ -604,7 +672,7 @@ export class GatewayRedactor {
     return this.redactValues(assembled);
   }
 
-  /** Every run of text covered by a piece of the key becomes one ‹redacted›. */
+  /** Every run of text covered by a piece of the key becomes one ‹redacted›. For forRecords only. */
   private redactFragments(text: string): string {
     const covered = new Uint8Array(text.length);
     let any = false;

@@ -1,5 +1,6 @@
-// One property, proved through every channel at once: no piece of the instance's private key (six characters or
-// more of its content) reaches a host result or a thrown error, and the call's session id is not repeated. Enable
+// One property, proved through every channel at once: the instance's private key, whole in any of its forms, reaches
+// no host result or answer, and the call's session id is not repeated. A piece of the key in the bank's data is
+// ordinary data and passes as it came; a thrown error is our own text and holds no piece of the key. Enable
 // Banking echoes the key whole (with its line breaks, so its JSON-escaped form differs), without its armour, in
 // pieces and in object keys: in successful answers, error bodies, an over-limit body, a redirect's Location, a
 // network failure, the session status, and the consent helpers' answers; the host's options and input carry it too.
@@ -30,7 +31,24 @@ function strings(value: unknown, out: string[] = []): string[] {
   return out;
 }
 
-/** The pieces of the key's content found anywhere in `value`, raw or serialised, and whether the session id is. */
+/** The whole forms of the key: its content, the PEM, the content as written in the PEM, and their JSON forms. */
+const WHOLE = [CONTENT, PEM, PEM.replace(/-----(BEGIN|END) [A-Z ]*-----/g, '').trim()].flatMap(form => [form, JSON.stringify(form).slice(1, -1)]);
+
+/** Whether the key whole, in any of its forms, or the session id is found anywhere in `value`, raw or serialised. */
+function wholeLeaks(value: unknown): string[] {
+  const texts = [...strings(value), JSON.stringify(value) ?? ''];
+  const found = new Set<string>();
+  WHOLE.forEach((form, at) => {
+    if (texts.some(text => text.includes(form))) found.add(`key form ${at}`);
+  });
+  if (texts.some(text => text.includes(SESSION))) found.add('session id');
+  return [...found];
+}
+
+/**
+ * The pieces of the key's content found anywhere in `value`, raw or serialised, and whether the session id is. For
+ * thrown errors, which are our own text.
+ */
 function leaks(value: unknown): string[] {
   const texts = [...strings(value), JSON.stringify(value) ?? ''];
   const found = new Set<string>();
@@ -105,7 +123,7 @@ function gatewayWith(channel: (url: URL) => Response, extra: Record<string, unkn
   });
 }
 
-describe('no piece of the key leaves an instance', () => {
+describe('the key does not leave an instance', () => {
   it('holds for every channel: results of every tool, and errors', async () => {
     const results: unknown[] = [];
     for (const [name, channel] of Object.entries(CHANNELS)) {
@@ -138,9 +156,10 @@ describe('no piece of the key leaves an instance', () => {
     );
 
     expect(results.length).toBeGreaterThan(50);
-    expect(leaks(results)).toEqual([]);
-    // The echoing answers really were read: the data that is not the key is still there.
+    expect(wholeLeaks(results)).toEqual([]);
+    // The echoing answers really were read: the data that is not the key is still there, a piece of the key included.
     expect(JSON.stringify(results)).toContain(ACCOUNT);
+    expect(JSON.stringify(results)).toContain(PIECE);
   });
 
   it('holds for the consent helpers', async () => {
@@ -167,7 +186,7 @@ describe('no piece of the key leaves an instance', () => {
     expect(errors.length).toBeGreaterThan(20);
     expect(leaks(errors)).toEqual([]);
     expect(answers.length).toBeGreaterThan(10);
-    expect(leaks(answers)).toEqual([]);
+    expect(wholeLeaks(answers)).toEqual([]);
   });
 
   it('holds for errors about the options', () => {
@@ -296,7 +315,7 @@ describe('round 7: the sink check', () => {
     return out;
   };
 
-  /** Results of a normal session with this session id, or the refusal; and the pieces of it that leaked. */
+  /** Results of a normal session with this session id, or the refusal; and the pieces of it that leaked, or the whole. */
   async function runSession(sessionId: string): Promise<{ refused?: Error; leaked: string[]; outputs: unknown[] }> {
     const gateway = gatewayWith(url =>
       url.pathname.startsWith('/sessions/')
@@ -322,7 +341,13 @@ describe('round 7: the sink check', () => {
     }
     const texts = outputs.map(output => (typeof output === 'string' ? output : JSON.stringify(output)));
     const raw = outputs.flatMap(output => (typeof output === 'string' ? [output] : JSON.stringify(output) ?? ''));
-    const leaked = sessionPieces(sessionId).filter(piece => [...texts, ...raw].some(text => text.includes(piece)));
+    const all = [...texts, ...raw];
+    // A refusal is our own text: no piece of the session id. A result holds the bank's data: not the whole session id.
+    const leaked = refused
+      ? sessionPieces(sessionId).filter(piece => all.some(text => text.includes(piece)))
+      : all.some(text => text.includes(sessionId))
+        ? [sessionId]
+        : [];
     return { ...(refused ? { refused } : {}), leaked, outputs };
   }
 
@@ -365,8 +390,10 @@ describe('round 7: the sink check', () => {
       if (!/^[A-Za-z0-9-]{6}$/.test(window)) continue;
       tried += 1;
       const sessionId = `${filler(6)}${window}${filler(6)}`;
-      const { leaked } = await runSession(sessionId);
+      const { leaked, refused, outputs } = await runSession(sessionId);
       expect(leaked, sessionId).toEqual([]);
+      // A session id that is used gets the same answers as any other: a piece of it in the bank's data passes.
+      if (!refused) expect(outputs, sessionId).toEqual(base.outputs);
     }
     expect(tried).toBeGreaterThan(0);
   });
@@ -655,7 +682,7 @@ describe('identification hashes', () => {
     accounts_data: [{ uid: ACCOUNT, identification_hash: hash, iban: MADE_UP_IBAN, owner: MADE_UP_OWNER, extra: { nested: HASH } }],
   });
 
-  it('carries no piece of the key in a hash, and nothing else of accounts_data', async () => {
+  it('carries a hash as it came, a piece of the key in it included, and nothing else of accounts_data', async () => {
     const answers: unknown[] = [];
     for (const hash of [`${PIECE}.${PIECE}`, PIECE, `x.${PIECE.slice(0, 30)}`]) {
       const gateway = gatewayWith(url =>
@@ -673,7 +700,8 @@ describe('identification hashes', () => {
         }
       }
     }
-    expect(leaks(answers)).toEqual([]);
+    expect(wholeLeaks(answers)).toEqual([]);
+    expect(JSON.stringify(answers)).toContain(`${PIECE}.${PIECE}`);
     expect(JSON.stringify(answers)).not.toMatch(/nested/);
     expect(JSON.stringify(answers)).not.toContain(MADE_UP_IBAN);
     expect(JSON.stringify(answers)).not.toContain('Made-up Owner');

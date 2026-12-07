@@ -1,7 +1,7 @@
 /**
  * The fixed outputs of the sink check (src/key-admission.ts): what leaves a
- * gateway instead of an output that holds a piece of the key or of the
- * call's session id. A small closed set; a key or a session id that shares a
+ * gateway instead of an output that still holds the key or the call's
+ * session id. A small closed set; a key or a session id that shares a
  * piece with any of them is refused (the key when the gateway is created,
  * the session id when the call starts), so a fallback never holds a piece of
  * either.
@@ -16,7 +16,7 @@ export const SESSION_REFUSED = 'Refused: this bank connection cannot be used saf
 /** The error of a consent helper given a state, code or session id that is not printable ASCII. */
 export const INPUT_REFUSED = 'Refused: a state, code or session id must be printable ASCII.';
 
-/** The result a host gets instead of one that held a piece of the key or the session id. */
+/** The result a host gets instead of one that held the key or the session id. */
 export function withheldResult(): { isError: true; content: Array<{ type: 'text'; text: string }> } {
   return { isError: true, content: [{ type: 'text', text: RESULT_WITHHELD }] };
 }
