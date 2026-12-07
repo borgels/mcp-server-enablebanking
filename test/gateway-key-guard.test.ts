@@ -1,7 +1,9 @@
 // The sink check counts a piece of the key in characters of the key, not in the characters that write them. A key
 // whose base64 content holds "//" (about one generated key in three) must not withhold an answer that holds a
-// URL-encoded address ("https%3A%2F%2F..."): "%2F%2F" is two characters of the key, not six. A real copy of the key,
-// as it is or encoded in any of the ways an answer can carry it, is still withheld. Generated keys only.
+// URL-encoded address ("https%3A%2F%2F..."): "%2F%2F" is two characters of the key, not six. A whole copy of the key,
+// as it is or encoded in any of the ways an answer can carry it, is still removed or withheld. Only the whole key is
+// looked for in an answer: a piece of it is ordinary data and passes as it came. Pieces are looked for in our own
+// texts only (forRecords). Generated keys only.
 import { generateKeyPairSync } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import { createEnableBankingGateway, type GatewayCallContext } from '../src/gateway.js';
@@ -109,23 +111,36 @@ describe('the sink check counts characters of the key', () => {
     }
   });
 
-  it('still finds FRAGMENT_LENGTH characters of the key however they are written', () => {
+  it('finds the whole key however it is written, and no piece of it', () => {
+    const redactor = new GatewayRedactor();
+    redactor.addKey(PEM);
+    for (const [name, encode] of ENCODINGS) {
+      expect(redactor.matches(`ref ${encode(CONTENT)} slut`), `${name}: the whole key`).toBe(true);
+      for (const piece of [SLASH_PIECE, PIECE, CONTENT.slice(0, -1), CONTENT.slice(1)]) {
+        expect(redactor.matches(`ref ${encode(piece)} slut`), `${name}: ${piece.length} characters`).toBe(false);
+      }
+    }
+    // The key as written over several lines, as in the PEM.
+    expect(redactor.matches(PEM.replace(/-----(BEGIN|END) [A-Z ]*-----/g, ''))).toBe(true);
+  });
+
+  it('finds FRAGMENT_LENGTH characters of the key however they are written, in our own texts (forRecords)', () => {
     const redactor = new GatewayRedactor();
     redactor.addKey(PEM);
     for (const piece of [SLASH_PIECE, PIECE, CONTENT]) {
       for (const [name, encode] of ENCODINGS) {
-        expect(redactor.matches(`ref ${encode(piece)} slut`), `${name}: ${piece.length} characters`).toBe(true);
+        expect(redactor.forRecords.matches(`ref ${encode(piece)} slut`), `${name}: ${piece.length} characters`).toBe(true);
       }
     }
   });
 
-  it('does not find fewer than FRAGMENT_LENGTH characters of the key, encoded or not', () => {
+  it('does not find fewer than FRAGMENT_LENGTH characters of the key, encoded or not, in our own texts either', () => {
     const redactor = new GatewayRedactor();
     redactor.addKey(PEM);
     // Characters that are not in base64 around a shorter piece, so it cannot run on into the key by chance.
     const short = SLASH_PIECE.slice(0, FRAGMENT_LENGTH - 1);
     for (const [name, encode] of ENCODINGS) {
-      expect(redactor.matches(`~${encode(short)}~`), name).toBe(false);
+      expect(redactor.forRecords.matches(`~${encode(short)}~`), name).toBe(false);
     }
   });
 });
@@ -150,25 +165,50 @@ describe('a gateway with a key that holds "//"', () => {
     expect(started.url).toBe(bankUrl);
   });
 
-  it.each(ENCODINGS)('withholds an answer that holds a piece of the key %s', async (_name, encode) => {
-    for (const piece of [SLASH_PIECE, PIECE]) {
-      const gateway = gatewayAnswering(balancesNamed(`Konto ${encode(piece)}`));
-      const result = await gateway.callTool('get_balances', { account: ACCOUNT }, ctx);
-      // What leaves holds no FRAGMENT_LENGTH characters of the key in any reading: the piece was removed from the
-      // answer (redaction takes what it finds as it is), or the whole answer was withheld.
-      const check = new GatewayRedactor();
-      check.addKey(PEM);
-      expect(texts(result).filter(text => check.matches(text))).toEqual([]);
-      if (result.isError) expect(result).toEqual({ isError: true, content: [{ type: 'text', text: RESULT_WITHHELD }] });
-      else expect(JSON.stringify(result.structuredContent)).toContain('‹redacted›');
+  it.each(ENCODINGS)('passes on an answer that holds a piece of the key %s as it came', async (_name, encode) => {
+    for (const piece of [SLASH_PIECE, PIECE, CONTENT.slice(0, -1), CONTENT.slice(1)]) {
+      const name = `Konto ${encode(piece)}`;
+      // A bank text longer than 2,000 characters is left out of a result whatever it holds.
+      if (name.length > 2_000) continue;
+      const result = await gatewayAnswering(balancesNamed(name)).callTool('get_balances', { account: ACCOUNT }, ctx);
+      expect(result.isError, JSON.stringify(result.content)).toBeUndefined();
+      expect(result.structuredContent).toMatchObject({ balances: [{ name }] });
+      expect(JSON.stringify(result)).not.toContain('‹redacted›');
     }
   });
 
-  it('withholds the bank’s address when it carries a piece of the key URL-encoded', async () => {
+  it.each(ENCODINGS)('removes or withholds the whole key %s', async (_name, encode) => {
+    const gateway = gatewayAnswering(balancesNamed(`Konto ${encode(CONTENT)}`));
+    const result = await gateway.callTool('get_balances', { account: ACCOUNT }, ctx);
+    // What leaves holds the whole key in no reading: it was removed from the answer, or the whole answer was withheld.
+    const check = new GatewayRedactor();
+    check.addKey(PEM);
+    expect(texts(result).filter(text => check.matches(text))).toEqual([]);
+    if (result.isError) expect(result).toEqual({ isError: true, content: [{ type: 'text', text: RESULT_WITHHELD }] });
+    else expect(JSON.stringify(result.structuredContent)).not.toContain(encode(CONTENT));
+  });
+
+  it('returns the bank’s address as it came when it carries a piece of the key URL-encoded', async () => {
     const bankUrl = `https://bank.example/authorize?redirect_uri=${ENCODED_ADDRESS}&k=${encodeURIComponent(SLASH_PIECE)}`;
     const gateway = gatewayAnswering(url => (url.pathname === '/auth' ? json({ url: bankUrl, authorization_id: 'auth-1' }) : undefined));
-    await expect(
-      gateway.startAuthorization({ bank: 'Opdigtet Bank', country: 'DK', redirectUrl: RETURN_ADDRESS, state: 'state-0123456789abcdef' }),
-    ).rejects.toThrow(RESULT_WITHHELD);
+    const started = await gateway.startAuthorization({
+      bank: 'Opdigtet Bank',
+      country: 'DK',
+      redirectUrl: RETURN_ADDRESS,
+      state: 'state-0123456789abcdef',
+    });
+    expect(started.url).toBe(bankUrl);
+  });
+
+  it('does not return the whole key in the bank’s address', async () => {
+    const bankUrl = `https://bank.example/authorize?redirect_uri=${ENCODED_ADDRESS}&k=${encodeURIComponent(CONTENT)}`;
+    const gateway = gatewayAnswering(url => (url.pathname === '/auth' ? json({ url: bankUrl, authorization_id: 'auth-1' }) : undefined));
+    const started = await gateway.startAuthorization({
+      bank: 'Opdigtet Bank',
+      country: 'DK',
+      redirectUrl: RETURN_ADDRESS,
+      state: 'state-0123456789abcdef',
+    });
+    expect(started.url).toBe(`https://bank.example/authorize?redirect_uri=${ENCODED_ADDRESS}&k=‹redacted›`);
   });
 });

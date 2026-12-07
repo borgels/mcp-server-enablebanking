@@ -270,24 +270,32 @@ not held to these guarantees.
 
 **Not guaranteed (residual risk):** Enable Banking or a bank deliberately
 echoing a company's session id or the key back in data. Results are redacted
-on a best-effort basis: the key exactly, URL- and JSON-escaped, and any
-piece of its content of 6 characters or more, and the session id whole, in
-strings, object keys and the string form of numbers and booleans, replaced
-by `"‹redacted›"` before anything is serialised. Anything otherwise
-transformed is not recognised. Account ids stay: they are the data the host
+on a best-effort basis: the key whole (as given, its content without armour
+and whitespace, and the content as written between the armour), each also
+URL- and JSON-escaped, and the session id whole, in strings, object keys and
+the string form of numbers and booleans, replaced by `"‹redacted›"` before
+anything is serialised. Only whole values are matched in what goes back to
+the host: the bank's data is passed on as it came, and a text that only
+shares some characters with the key or the session id is ordinary data.
+Anything otherwise transformed (cut short, split into pieces, reversed,
+hashed) is not recognised. Account ids stay: they are the data the host
 needs. The MCP server (one company per instance) applies this to errors.
 
-**What leaves a gateway holds no piece of the key.** This is checked at
-the sink, not inferred from our texts: every output is checked in its final
-form, and one that holds 6 characters of the key in a row is replaced by a
-fixed fallback. The characters are those of the key, wherever they stand:
-in the output as it is, or with up to three layers of percent-encoding,
-JSON and JavaScript escapes and HTML character references undone. They are
-counted as characters of the key, not as the characters that write them, so
-a URL-encoded address (`%2F%2F` is two characters) is not taken for a piece
-of a key that holds `//`. The outputs are the tool
-list, every tool result as a whole (outer fields such as `isError`
-included), the consent helpers' answers and errors, and construction errors. A result becomes a fixed
+**What leaves a gateway does not hold the key.** This is checked at the
+sink, not inferred from our texts: every output is checked in its final
+form, and one that fails the check is replaced by a fixed fallback. A tool
+result as a whole (outer fields such as `isError` included) and a consent
+helper's answer or error must not hold the whole key content or the whole
+session id, wherever it stands: in the output as it is, or with up to three
+layers of percent-encoding, JSON and JavaScript escapes and HTML character
+references undone (the key content also with line breaks and other
+separators taken out). Our own fixed texts, the tool list and construction
+errors must not hold 6 characters in a row of the key or the session id
+(`GatewayRedactor.forRecords`); pieces are looked for only there, never in
+what carries the bank's data or the host's input. The characters are counted
+as characters of the key, not as the characters that write them, so a
+URL-encoded address (`%2F%2F` is two characters) is not taken for a piece of
+a key that holds `//`. A result becomes a fixed
 "withheld" error, an audit record or line becomes a fixed one, and a
 construction error becomes the fixed refusal. Every error a gateway throws is a fresh error in final form: no `cause`, a `stack` of only `name: message` (no frames, paths or function names), and name, message and stack masked against the secret. The fallbacks are a small,
 closed set (`src/fallbacks.ts`), and a key that shares a piece with any of
@@ -307,10 +315,11 @@ printable ASCII of at least 16 characters and share no piece with our texts
 or a fallback, or the call is refused, as a thrown
 `EnableBankingGatewayError` whose text and name are masked. It is not
 refused as a result, because the fixed fields of a result (`isError`) could
-hold a piece of it. Its pieces are then part of the sink check for that
-call. A result that holds one is withheld; this can happen when an id in the
-data happens to share 6 characters with it. `completeSession` refuses such
-a session id too.
+hold a piece of it. The whole session id is then part of the sink check for
+that call: a result that still holds it is withheld. A result whose data
+only shares some characters with it is passed on as it came.
+`completeSession` refuses a session id that shares a piece with our texts
+too.
 
 **Page tokens** are opaque: 32 random bytes that the issuing gateway
 instance maps, in memory and for 15 minutes, to where the next page starts.
@@ -526,8 +535,9 @@ if (result.isError) {
 - **Redaction.** Each gateway owns a redactor holding its private key; each
   call forks it and adds the call's session id (the consent helpers add the
   code). Every result is redacted as data, before it is serialised, object
-  keys included: the key exactly, URL- and JSON-escaped, and any piece of its
-  content of 6 characters or more; the session id whole. Account ids stay.
+  keys included: the key whole in each of its forms, URL- and JSON-escaped;
+  the session id whole. Only whole values: the bank's data is otherwise
+  passed on as it came. Account ids stay.
   The consent helpers' answers are redacted with the key alone (they carry the
   session id on purpose). Error messages are also redacted for UUID-shaped
   identifiers, JWTs and PEM blocks, and only then shortened. Nothing is added

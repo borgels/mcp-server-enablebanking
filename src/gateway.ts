@@ -213,7 +213,8 @@ function boundedInt(value: number | undefined, fallback: number, min: number, ma
 
 export function createEnableBankingGateway(options: EnableBankingGatewayOptions) {
   // Every construction error leaves through a redactor that holds the key, and then the sink check, as the very last
-  // step: a fixed text of ours or an option can hold a piece of it.
+  // step: a fixed text of ours or an option can hold a piece of it. Our own texts, the tool list and a construction
+  // error hold no text from a caller or a bank, so they are checked by piece (forRecords).
   const guard = new GatewayRedactor();
   let content = '';
   try {
@@ -238,15 +239,15 @@ export function createEnableBankingGateway(options: EnableBankingGatewayOptions)
     }
     const gateway = buildEnableBankingGateway(options);
     // The tool list leaves the gateway as it is: a key that shares a piece with it is refused.
-    if (leaksSecret(gateway.tools, guard)) throw new Error(keyRefusedText(content));
+    if (leaksSecret(gateway.tools, guard.forRecords)) throw new Error(keyRefusedText(content));
     return gateway;
   } catch (error) {
-    let message = guard.redact(error instanceof Error ? error.message : String(error));
-    if (leaksSecret(message, guard)) message = keyRefusedText(content);
+    let message = guard.forRecords.redact(error instanceof Error ? error.message : String(error));
+    if (leaksSecret(message, guard.forRecords)) message = keyRefusedText(content);
     // A fresh error in final form (src/key-admission.ts, sealedError): no cause, a stack without frames, and name,
     // message and stack masked against the key. Then the sink check on the finished object.
     const final = sealedError(new Error(message), content);
-    if (leaksSecret(final, guard)) throw sealedError(new Error(keyRefusedText(content)), content);
+    if (leaksSecret(final, guard.forRecords)) throw sealedError(new Error(keyRefusedText(content)), content);
     throw final;
   }
 }
@@ -263,13 +264,13 @@ function sessionAdmitted(sessionId: string): boolean {
   const probe = new GatewayRedactor();
   probe.watch(sessionId);
   // The tool list goes to the host too: a session id that shares a piece with it is refused like one that shares a
-  // piece with a fallback.
-  return !leaksSecret([fixedOutputs(), enableBankingGatewayTools], probe);
+  // piece with a fallback. Our own fixed texts only, so by piece (forRecords).
+  return !leaksSecret([fixedOutputs(), enableBankingGatewayTools], probe.forRecords);
 }
 
 /**
  * The sink check on a finished error object (name, message, stack, status,
- * code), right before it leaves: one that holds a piece of a secret is
+ * code), right before it leaves: one that still holds a whole secret is
  * replaced by the sealed fixed fallback.
  */
 function released<E extends Error>(error: E, check: GatewayRedactor, fallback: () => E): E {
@@ -362,10 +363,14 @@ function buildEnableBankingGateway(options: EnableBankingGatewayOptions) {
     // A key that cannot be exported cannot be echoed in this form either.
   }
   for (const content of contents) if (!admitsKey(content)) throw new Error(keyRefusedText(content));
+  // The key as exported is a form the server itself makes of it: removed whole too, when it differs from the given one.
+  if (typeof options.privateKey === 'string' && contents[1] !== undefined && contents[1] !== contents[0]) {
+    redactor.addKey(String(key.export({ type: 'pkcs8', format: 'pem' })));
+  }
   /** The key content, which every error is masked against. */
   const keyContent = contents[0] ?? '';
   // The fixed outputs of the sink check (src/fallbacks.ts) must hold no piece of the key.
-  if (leaksSecret(fixedOutputs(), redactor)) throw new Error(keyRefusedText(contents[0] ?? ''));
+  if (leaksSecret(fixedOutputs(), redactor.forRecords)) throw new Error(keyRefusedText(contents[0] ?? ''));
 
   const now = options.now ?? Date.now;
   // Where each issued page token continues; never leaves the instance.
@@ -422,8 +427,8 @@ function buildEnableBankingGateway(options: EnableBankingGatewayOptions) {
         register(input);
         if (!PRINTABLE_SECRET.test(input)) throw new Error(INPUT_REFUSED);
       }
-      // The answer is the host's data (the session id included); only the instance's key is removed from it.
-      // The outer pass is the final one, over the assembled answer.
+      // The answer is the host's data (the session id included); only the instance's key is removed from it, whole
+      // in each of its forms. The outer pass is the final one, over the assembled answer.
       answer = redactor.redactDeep(redactor.redactDeep(await work(register)));
       if (vendorUnprintable) throw new Error(RESULT_WITHHELD);
     } catch (error) {
@@ -446,7 +451,7 @@ function buildEnableBankingGateway(options: EnableBankingGatewayOptions) {
       // Then the terminating check against every registered value, raw and encoded.
       throw terminal(sealed, [keyContent, ...secrets, ...inputs], callRedactor);
     }
-    // The sink check on the answer as it leaves: one that holds a piece of the key is withheld.
+    // The sink check on the answer as it leaves: one that still holds the whole key is withheld.
     if (leaksSecret(answer, redactor)) {
       const withheld = () => sealedError(new EnableBankingGatewayError(RESULT_WITHHELD), keyContent);
       throw terminal(released(withheld(), redactor, withheld), [keyContent], redactor);
@@ -522,7 +527,9 @@ function buildEnableBankingGateway(options: EnableBankingGatewayOptions) {
         if (watch) withdrawals.done(watch);
       }
       // Every result, refusals and errors included, through the call's redactor, and then the sink check as the very
-      // last step: a result that holds a piece of the key or the session id anywhere is withheld whole.
+      // last step: a result that still holds the whole key or the whole session id anywhere is withheld whole. Only
+      // whole values are matched: the bank's data is passed on as it came, and a text that only shares some
+      // characters with the key or the session id is ordinary data.
       const final = redactResult(result, callRedactor);
       return leaksSecret(final, callRedactor) ? withheldResult() : final;
     },
@@ -999,7 +1006,7 @@ function httpDetails(error: unknown): { status?: number; code?: string; problem?
   };
 }
 
-/** The content of a PEM key, without armour and whitespace: what the redactor holds pieces of. */
+/** The content of a PEM key, without armour and whitespace: one of the forms the redactor removes whole. */
 function pemContent(pem: string): string {
   return pem.replace(/-----(BEGIN|END) [A-Z ]*-----/g, '').replace(/\s+/g, '');
 }
@@ -1007,7 +1014,7 @@ function pemContent(pem: string): string {
 /**
  * A result as returned to the host: its structured data normalised to JSON
  * and then redacted as values (object keys included), its text redacted.
- * Account ids stay: only the call's values and pieces of the key are removed.
+ * Account ids stay: only the call's values and the key, each whole in every form, are removed.
  */
 function redactResult(result: GatewayToolResult, redactor: GatewayRedactor): GatewayToolResult {
   // The failure metadata in form or dropped: a status of 100-599 and a request id that is still one after redaction.

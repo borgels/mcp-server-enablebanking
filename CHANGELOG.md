@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.3 (2026-12-07)
+
+Gateway: redaction of answers removes only whole secrets and their encoded forms from what goes back to the host.
+
+- In a tool result, its data and text, and a consent helper's answer, only the whole key (as given, its content
+  without armour and whitespace, the content as written between the armour, and the key as exported when it differs)
+  and the whole session id are matched, each also URL- and JSON-escaped and in every reading the gateway already
+  makes (decoded, normalised). The bank's data is otherwise passed on as it came: a text that only shares some
+  characters with the key or the session id is ordinary data, and a result is withheld only when it still holds a
+  whole secret.
+- Pieces of 6 characters are looked for only in our own fixed texts, the tool list and construction errors
+  (`GatewayRedactor.forRecords`), which hold no text from the host or a bank.
+- The sink check also finds the key content written over several lines.
+- New `test/gateway-whole-secret.test.ts`; the tests that required pieces removed from answers now state the rule.
+
 ## 0.7.2 (2026-11-30)
 
 - CI and publish workflows check out the code with `persist-credentials: false`,
