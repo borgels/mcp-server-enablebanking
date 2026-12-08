@@ -491,7 +491,7 @@ function buildEnableBankingGateway(options: EnableBankingGatewayOptions) {
       // from the result and from every error text of this call. The address and the location always (their shape is
       // checked), also in another spelling that says the same; the free-text values like any other value this
       // gateway removes, from MIN_SECRET_LENGTH characters, so that a browser name of a few letters cannot blank the
-      // same word in a bank line. What this does and does not promise is in the README ("Who is present").
+      // same word in a bank line. What this does and does not promise is in docs/embedding.md ("Who is present").
       let presence: Presence | { kind: 'refused'; reason: string };
       try {
         presence = callPresence(context);

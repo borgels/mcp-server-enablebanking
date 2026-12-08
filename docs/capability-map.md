@@ -91,7 +91,7 @@ The gateway follows this exactly:
   are left alone). A location needs decimals in both numbers: a position in whole degrees such as `55,12` is
   refused, so `55,12 kr.` in a bank line is never taken for one. The other values: best effort, from 8
   characters. A value the bank has changed or cut up over several fields is not
-  removed, and the removal is no promise of anonymity. The README has the exact wording.
+  removed, and the removal is no promise of anonymity. [embedding.md](embedding.md) has the exact wording.
 - `context.unattended: true` marks the call as made with nobody present: no header is sent, and the call counts
   against the budget for unattended reads.
 - Neither: no header is sent and no budget is kept, as in 0.6.x.
@@ -313,7 +313,7 @@ call's own check and reads, `sessionStatus`, `completeSession`, `endSession`) is
 never cleared, and the call's final check reads only its own watch and the clock (`src/gateway/withdrawals.ts`), so
 an answer of a call under way does not outlive it, whatever order the answers arrive in.
 The gateway refuses a whole search when the bank says, for any of its accounts, that the consent is over. The rule and every way it learns that a consent is
-over are in the README ("Reads after a consent ended") and in `test/standalone-authority.test.ts`.
+over are in [tools.md](tools.md#bank-limits) ("Reads after a consent ended") and in `test/standalone-authority.test.ts`.
 
 A cache added later must hold all of this, with a test for each:
 

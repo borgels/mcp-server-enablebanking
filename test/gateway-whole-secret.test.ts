@@ -1,4 +1,4 @@
-// What goes back to the host is matched against whole secrets only (README, "Threat model"). The bank's data is passed
+// What goes back to the host is matched against whole secrets only (docs/security.md, "Threat model"). The bank's data is passed
 // on as it came: a text that only shares some characters with the key or the session id is ordinary data, so nothing
 // in it is replaced and nothing is withheld, and the answer is the same whatever the key of the instance or the
 // session id of the call. The whole key and the whole session id, in each of their forms, are still removed, and our

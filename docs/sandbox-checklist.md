@@ -29,7 +29,7 @@ Sources and the date read are in [capability-map.md](capability-map.md).
 | 16 | Does the session answer carry `aspsp`, `psu_type`, `created`, `authorized` and `access` for every bank? | `GET /sessions` after consent | Present; the server shows `null` where not |
 | 17 | `auth_method`: is an unknown method refused by the API with a documented code, and which methods do the Danish banks list for business customers? | `GET /aspsps?country=DK`, then `POST /auth` with each method | Record per bank; the server refuses an unlisted method before the request |
 
-Every "record per bank" row is a fact to add to the README once known. None of them changes what the server sends.
+Every "record per bank" row is a fact to add to [tools.md](tools.md) once known. None of them changes what the server sends.
 
 ## A nightly test against the mock bank
 
