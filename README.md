@@ -89,7 +89,7 @@ Then ask the assistant to connect a bank: it starts the consent, you sign in at 
 - One instance serves one company, and only accounts registered to that company are read, checked again on every call. Bank sessions are encrypted at rest with keys per company.
 - Every caller with access to the server reads every registered account of its company. Put per-user access control in a gateway in front of the server.
 - The private key and the session are never written to errors, logs or results. Balances and transactions are never logged.
-- Names, texts and references on bank lines are written by other people and are treated as data, not as instructions. They contain personal data, which reaches the language model your client uses.
+- Names, texts and references on bank lines are written by other people; the tool descriptions and server instructions tell the assistant to treat them as data, not as instructions. They contain personal data, which reaches the language model your client uses.
 
 The security model and threat model are in [docs/security.md](docs/security.md). Report vulnerabilities as described in [SECURITY.md](SECURITY.md).
 
