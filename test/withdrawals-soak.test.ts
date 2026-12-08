@@ -90,7 +90,7 @@ async function soak(seed: number, steps: number) {
   const reads: Held[] = [];
   const deletes: Held[] = [];
   /**
-   * The documented list of sessions ended here (README, "Answers after a withdrawal"), as the oracle keeps it: each
+   * The documented list of sessions ended here (docs/embedding.md, "Answers after a withdrawal"), as the oracle keeps it: each
    * session with how many endSession calls for it are under way, newest last; at most ENDED_KEPT, the oldest without
    * an endSession under way dropped first. A read that starts while its session is on the list must be refused.
    */
