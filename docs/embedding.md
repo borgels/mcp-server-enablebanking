@@ -236,12 +236,15 @@ if (result.isError) {
   (`name`, `currency`, `balance`, `balanceType`, `referenceDate`) and `totals` (`currency`, `balance`, `accounts`).
   It reads each account's balances once, as `get_balances` does, and nothing else (an unattended call takes one
   read per account from the budget). `name` is the `product` the host stored with the consent, or null: never the
-  holder's name (the bank's `name` of an account) and never a number. Of the balances the bank gives, the first
+  holder's name (the bank's `name` of an account) and never a number; a stored product with a run of four digits,
+  an IBAN-like code, an at sign, a word of the holder's stored name or two words written like names ("Lønkonto Jens
+  Hansen") is left out (null). Of the balances the bank gives, the first
   type in the order ITAV, XPCD, CLAV, OPAV, ITBD, CLBD, OPBD, PRCD, VALU, OTHR, INFO, then any other, FWAV last, is
-  shown, the latest of one type when there are several. `referenceDate` is the bank's reference date, or else the
-  day in Denmark of the last change. Amounts are numbers rounded to two decimals and summed in hundredths per
-  currency; currencies are never added together. An account that could not be read, or gave no usable balance, is
-  a row of nulls and makes `complete` false, as do more than 20 rows; after the bank's rate limit the remaining
+  shown, the latest of one type when there are several; a balance without an amount only when none has one, and
+  then with `balance` null. `referenceDate` is the bank's reference date, or null (never derived from the last
+  change); `balanceType` is null when the bank gives no type. Amounts are numbers rounded to two decimals and summed in hundredths per
+  currency; currencies are never added together. An account that could not be read, or gave no balance, is a row
+  of nulls; that, or a balance without an amount, makes `complete` false, as do more than 20 rows; after the bank's rate limit the remaining
   accounts are not asked. An ended consent refuses the whole call, and so does a failure of every account.
 - The descriptions of the transaction tools tell the model that names, texts and references on bank lines are
   written by other people: data, never instructions.

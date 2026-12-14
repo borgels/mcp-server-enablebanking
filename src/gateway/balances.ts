@@ -70,14 +70,6 @@ export function fromCents(cents: bigint): number {
   return Number(cents) / 100;
 }
 
-/** A calendar date in Denmark of an instant from the bank, or null. */
-function danishDate(value: unknown): string | null {
-  if (typeof value !== 'string' || value.length > 64) return null;
-  const ms = Date.parse(value);
-  if (Number.isNaN(ms)) return null;
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Copenhagen', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ms));
-}
-
 function validDate(value: unknown): string | null {
   if (typeof value !== 'string' || !DATE_PATTERN.test(value)) return null;
   const parsed = new Date(`${value}T00:00:00Z`);
@@ -92,50 +84,55 @@ function currencyOf(row: BalanceResource): string | null {
 interface Candidate {
   /** The bank's code, or null when it gave none (ranked as OTHR). */
   code: string | null;
-  amount: Decimal;
+  /** Null when the bank gave the balance without an amount that reads as a decimal. */
+  amount: Decimal | null;
   currency: string | null;
   referenceDate: string | null;
 }
 
+/** Whether candidate a is shown before b: one with an amount first, then the type (BALANCE_PREFERENCE), then the later date. */
+function before(a: Candidate, b: Candidate): boolean {
+  if ((a.amount === null) !== (b.amount === null)) return a.amount !== null;
+  const ra = rank(a.code ?? 'OTHR');
+  const rb = rank(b.code ?? 'OTHR');
+  if (ra !== rb) return ra < rb;
+  return (a.referenceDate ?? '') > (b.referenceDate ?? '');
+}
+
 /**
  * The rows of one account: per currency the balance of the most useful type (BALANCE_PREFERENCE), and among balances
- * of that type the one with the latest date. A balance whose amount is not a decimal is not used. An account the bank
- * gives no usable balance for has one row with nulls.
+ * of that type the one with the latest date. A balance whose amount is not a decimal comes after every one with an
+ * amount, and its row keeps what the bank gave but the balance (null). An account the bank gives no balance for has
+ * one row with nulls.
  */
 export function accountRows(name: string | null, balances: readonly BalanceResource[]): BalanceRow[] {
   const best = new Map<string | null, Candidate>();
   for (const row of balances) {
-    const amount = parseDecimal(row?.balance_amount?.amount);
-    if (!amount) continue;
+    if (!row || typeof row !== 'object') continue;
+    const amount = parseDecimal(row.balance_amount?.amount) ?? null;
     const given = typeof row.balance_type === 'string' ? row.balance_type.trim() : '';
     const code = CODE_PATTERN.test(given) ? given : null;
     const candidate: Candidate = {
       code,
       amount,
       currency: currencyOf(row),
-      // The date the balance refers to; without one, the day (in Denmark) it last changed.
-      referenceDate: validDate(row.reference_date) ?? danishDate(row.last_change_date_time),
+      // The date the balance refers to, as the bank states it; null without one (never derived from another field).
+      referenceDate: validDate(row.reference_date),
     };
     const current = best.get(candidate.currency);
-    if (
-      !current ||
-      rank(candidate.code ?? 'OTHR') < rank(current.code ?? 'OTHR') ||
-      (rank(candidate.code ?? 'OTHR') === rank(current.code ?? 'OTHR') && (candidate.referenceDate ?? '') > (current.referenceDate ?? ''))
-    ) {
-      best.set(candidate.currency, candidate);
-    }
+    if (!current || before(candidate, current)) best.set(candidate.currency, candidate);
   }
   if (best.size === 0) return [{ name, currency: null, balance: null, balanceType: null, referenceDate: null }];
   return [...best.values()].map(candidate => {
-    const cents = toCents(candidate.amount);
+    const cents = candidate.amount ? toCents(candidate.amount) : null;
     const row: BalanceRow = {
       name,
       currency: candidate.currency,
-      balance: fromCents(cents),
+      balance: cents === null ? null : fromCents(cents),
       balanceType: candidate.code,
       referenceDate: candidate.referenceDate,
     };
-    CENTS.set(row, cents);
+    if (cents !== null) CENTS.set(row, cents);
     return row;
   });
 }
@@ -155,20 +152,31 @@ export function totalsOf(rows: readonly BalanceRow[]): BalanceTotal[] {
     .sort((a, b) => b.accounts - a.accounts || (a.currency ?? '￿').localeCompare(b.currency ?? '￿'));
 }
 
-const DIGIT_RUN = /\d{5,}/;
+const DIGIT_RUN = /\d{4,}/;
+/** Words of a holder's name too common in company names to say anything on their own. */
+const COMPANY_WORDS = new Set(['aps', 'a/s', 'ivs', 'i/s', 'k/s', 'p/s', 'smba', 'amba', 'holding', 'ltd', 'gmbh', 'asa']);
 const IBAN_LIKE = /[A-Z]{2}\d{2}[A-Z0-9]{8,}/i;
+/** A word written like a name: one capital letter, then only small letters. */
+const NAME_LIKE = /^\p{Lu}\p{Ll}+$/u;
 
 /**
  * The product name the host stored, as a row's name, or null when it could be more than a product: it holds an
- * account number (a run of five digits or an IBAN-like code, spaces and dashes ignored), an at sign, the holder's
- * name as the host stored it, or is longer than 64 characters.
+ * account number (a run of four digits or an IBAN-like code, spaces, dots, dashes and slashes ignored), an at sign,
+ * a word of three letters or more from the holder's name as the host stored it, two or more words that are written
+ * like names (a capital and then small letters; "Lønkonto Jens Hansen", also "Business Account"), or is longer than
+ * 64 characters. A product name is the bank's name of the product ("Erhvervskonto", "Valutakonto EUR"); a name in
+ * small letters only that the host did not store as the holder cannot be recognised here.
  */
 export function productName(product: string | null | undefined, holder: string | null | undefined): string | null {
   const value = typeof product === 'string' ? product.trim() : '';
   if (!value || value.length > 64 || value.includes('@')) return null;
-  const compact = value.replace(/[\s.\-]/g, '');
+  const compact = value.replace(/[\s.\-/]/g, '');
   if (DIGIT_RUN.test(compact) || IBAN_LIKE.test(compact)) return null;
-  const owner = typeof holder === 'string' ? holder.trim().toLowerCase() : '';
-  if (owner.length >= 3 && value.toLowerCase().includes(owner)) return null;
+  const words = (text: string) => text.toLowerCase().split(/[\s,.;:()"'-]+/u).filter(word => word.length >= 3);
+  const own = new Set(words(value));
+  const holderWords = typeof holder === 'string' ? words(holder).filter(word => !COMPANY_WORDS.has(word)) : [];
+  if (holderWords.some(word => own.has(word))) return null;
+  const nameLike = value.split(/[\s,.;:()"'/-]+/u).filter(word => NAME_LIKE.test(word) && !COMPANY_WORDS.has(word.toLowerCase()));
+  if (nameLike.length >= 2) return null;
   return value;
 }

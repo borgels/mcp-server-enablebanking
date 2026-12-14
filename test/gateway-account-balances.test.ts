@@ -193,6 +193,17 @@ describe('account_balances', () => {
     expect(paths.filter(path => path.endsWith('/balances'))).toHaveLength(4);
   });
 
+  it('withholds an answer that redaction would take out of its form, and passes one it leaves alone', async () => {
+    const { fetchImpl } = api({ [A]: [balance('ITAV', '12345678.00')] });
+    const present = { ...context([A], KNOWN), psu: { ipAddress: '192.0.2.10', userAgent: '12345678' } } as GatewayCallContext;
+    const withheld = await gateway(fetchImpl).callTool('account_balances', {}, present);
+    expect(withheld.isError).toBe(true);
+    expect(withheld.structuredContent).toBeUndefined();
+    expect(JSON.stringify(withheld)).not.toContain('12345678');
+    const other = api({ [A]: [balance('ITAV', '12345.00')] });
+    expect(answer(await gateway(other.fetchImpl).callTool('account_balances', {}, present)).accounts[0]!.balance).toBe(12345);
+  });
+
   it('refuses input', async () => {
     const { fetchImpl } = api({ [A]: [] });
     expect((await gateway(fetchImpl).callTool('account_balances', { account: A }, context([A]))).errorCode).toBe('invalid_input');
@@ -209,9 +220,15 @@ describe('balance choice and sums', () => {
     ).toMatchObject({ balance: 2, referenceDate: '2026-12-13' });
   });
 
-  it('uses the day in Denmark of the last change when there is no reference date, and ignores amounts that are not decimals', () => {
+  it('gives no reference date without one from the bank, and prefers a balance with an amount', () => {
     const [row] = accountRows('Konto', [balance('ITAV', 'n/a'), balance('ITBD', '3.00', 'DKK', { last_change_date_time: '2026-12-13T23:30:00Z' })]);
-    expect(row).toEqual({ name: 'Konto', currency: 'DKK', balance: 3, balanceType: 'ITBD', referenceDate: '2026-12-14' });
+    expect(row).toEqual({ name: 'Konto', currency: 'DKK', balance: 3, balanceType: 'ITBD', referenceDate: null });
+  });
+
+  it('keeps what the bank gave when no balance has an amount, with the balance null', () => {
+    const rows = accountRows('Konto', [balance('ITAV', 'n/a', 'DKK', { reference_date: '2026-12-13' })]);
+    expect(rows).toEqual([{ name: 'Konto', currency: 'DKK', balance: null, balanceType: 'ITAV', referenceDate: '2026-12-13' }]);
+    expect(totalsOf(rows)).toEqual([]);
   });
 
   it('gives a balance without a stated currency the currency null, and sums it on its own', () => {
@@ -251,12 +268,19 @@ describe('product name', () => {
   it('keeps a plain product name', () => {
     expect(productName(' Erhvervskonto ', 'Opdigtet Holder ApS')).toBe('Erhvervskonto');
     expect(productName('Konto 2', null)).toBe('Konto 2');
+    expect(productName('Erhvervskonto ApS', 'Opdigtet ApS')).toBe('Erhvervskonto ApS');
+    expect(productName('Valutakonto EUR', null)).toBe('Valutakonto EUR');
   });
 
   it('leaves out a name that holds an account number, the holder, a mail or is too long', () => {
     expect(productName('Drift 5470 0001 2345', null)).toBeNull();
     expect(productName(dkIban('54700001234567'), null)).toBeNull();
     expect(productName('Lønkonto Opdigtet Holder ApS', 'Opdigtet Holder ApS')).toBeNull();
+    expect(productName('Lønkonto Opdigtet', 'Opdigtet Peter Holder')).toBeNull();
+    expect(productName('Konto 1234/5678', null)).toBeNull();
+    expect(productName('Lønkonto Jens Hansen', null)).toBeNull();
+    expect(productName('Lønkonto Jens Hansen', 'Jens Peter Hansen')).toBeNull();
+    expect(productName('Opdigtet Person', null)).toBeNull();
     expect(productName('konto@example.test', null)).toBeNull();
     expect(productName('x'.repeat(65), null)).toBeNull();
     expect(productName('', null)).toBeNull();
