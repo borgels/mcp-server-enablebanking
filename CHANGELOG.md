@@ -5,8 +5,9 @@
 Gateway: a new tool, `account_balances`, answers "what is on our accounts?" in one call and in a fixed form.
 
 - One balance per connected account (at most 20 rows; a multi-currency account has a row per currency) with the
-  account's product name as the host stored it with the consent (never the holder's name, never an account
-  number), currency, amount, balance type and the date it refers to, and the sum per currency (`totals`), summed in
+  account's product name as the host stored it with the consent (never the holder's name, never an account number;
+  null when the stored name holds the holder's name or anything like an account number), currency, amount, balance
+  type (null when the bank gives none) and the date it refers to, and the sum per currency (`totals`), summed in exact
   hundredths. Of the balances the bank gives, the first type in the order ITAV, XPCD, CLAV, OPAV, ITBD, CLBD, OPBD,
   PRCD, VALU, OTHR, INFO, then any other, FWAV last, is shown: what is available now before what is booked.
 - Each account's balances are read once, as `get_balances` reads them, and nothing else at the bank; an unattended
