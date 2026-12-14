@@ -65,7 +65,17 @@ export function toCents(value: Decimal): bigint {
   return negative ? -rounded : rounded;
 }
 
-/** Hundredths as a number in the main unit, with at most two decimals. */
+/**
+ * Whether hundredths can be given as a number without changing them: the number, written out as JSON writes it, reads
+ * back as the same hundredths. Above about 35 billion a number no longer tells every hundredth apart.
+ */
+export function exactCents(cents: bigint): boolean {
+  if (cents > BigInt(Number.MAX_SAFE_INTEGER) || cents < -BigInt(Number.MAX_SAFE_INTEGER)) return false;
+  const back = parseDecimal(String(Number(cents) / 100));
+  return back !== undefined && back !== null && toCents(back) === cents;
+}
+
+/** Hundredths as a number in the main unit, with at most two decimals (exact only when exactCents). */
 export function fromCents(cents: bigint): number {
   return Number(cents) / 100;
 }
@@ -124,7 +134,9 @@ export function accountRows(name: string | null, balances: readonly BalanceResou
   }
   if (best.size === 0) return [{ name, currency: null, balance: null, balanceType: null, referenceDate: null }];
   return [...best.values()].map(candidate => {
-    const cents = candidate.amount ? toCents(candidate.amount) : null;
+    // An amount too large for a number to hold to the hundredth is given as null, never changed.
+    const given = candidate.amount ? toCents(candidate.amount) : null;
+    const cents = given !== null && exactCents(given) ? given : null;
     const row: BalanceRow = {
       name,
       currency: candidate.currency,
@@ -137,7 +149,10 @@ export function accountRows(name: string | null, balances: readonly BalanceResou
   });
 }
 
-/** The sum per currency of the rows with a balance, summed in hundredths; most accounts first, then by currency. */
+/**
+ * The sum per currency of the rows with a balance, summed in hundredths; most accounts first, then by currency. A
+ * currency whose sum a number cannot hold to the hundredth has no total (the caller marks the answer incomplete).
+ */
 export function totalsOf(rows: readonly BalanceRow[]): BalanceTotal[] {
   const sums = new Map<string | null, { cents: bigint; accounts: number }>();
   for (const row of rows) {
@@ -148,6 +163,7 @@ export function totalsOf(rows: readonly BalanceRow[]): BalanceTotal[] {
     sums.set(row.currency, entry);
   }
   return [...sums.entries()]
+    .filter(([, entry]) => exactCents(entry.cents))
     .map(([currency, entry]) => ({ currency, balance: fromCents(entry.cents), accounts: entry.accounts }))
     .sort((a, b) => b.accounts - a.accounts || (a.currency ?? '￿').localeCompare(b.currency ?? '￿'));
 }

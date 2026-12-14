@@ -204,6 +204,13 @@ describe('account_balances', () => {
     expect(answer(await gateway(other.fetchImpl).callTool('account_balances', {}, present)).accounts[0]!.balance).toBe(12345);
   });
 
+  it('is incomplete when a sum is too large to give exactly', async () => {
+    const { fetchImpl } = api({ [A]: [balance('ITAV', '35190000000001.34')], [B]: [balance('ITAV', '35190000000001.34')] });
+    const data = answer(await gateway(fetchImpl).callTool('account_balances', {}, context([A, B], KNOWN)));
+    expect(data.complete).toBe(false);
+    expect(data.totals).toEqual([]);
+  });
+
   it('refuses input', async () => {
     const { fetchImpl } = api({ [A]: [] });
     expect((await gateway(fetchImpl).callTool('account_balances', { account: A }, context([A]))).errorCode).toBe('invalid_input');
@@ -229,6 +236,15 @@ describe('balance choice and sums', () => {
     const rows = accountRows('Konto', [balance('ITAV', 'n/a', 'DKK', { reference_date: '2026-12-13' })]);
     expect(rows).toEqual([{ name: 'Konto', currency: 'DKK', balance: null, balanceType: 'ITAV', referenceDate: '2026-12-13' }]);
     expect(totalsOf(rows)).toEqual([]);
+  });
+
+  it('gives an amount a number cannot hold to the hundredth as null, and no total for a sum that large', () => {
+    expect(accountRows('Konto', [balance('ITAV', '70368744177664.01')])).toEqual([
+      { name: 'Konto', currency: 'DKK', balance: null, balanceType: 'ITAV', referenceDate: null },
+    ]);
+    const big = accountRows('Konto', [balance('ITAV', '35190000000001.34')]);
+    expect(big[0]!.balance).toBe(35190000000001.34);
+    expect(totalsOf([...big, ...accountRows('Opsparing', [balance('ITAV', '35190000000001.34')])])).toEqual([]);
   });
 
   it('gives a balance without a stated currency the currency null, and sums it on its own', () => {

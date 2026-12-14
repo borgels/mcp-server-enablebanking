@@ -885,7 +885,10 @@ async function accountBalances(env: ToolEnvironment, credentials: CallCredential
   if (firstFailure && !anyRead) throw firstFailure.error;
   if (rows.length > MAX_BALANCE_ROWS) complete = false;
   const shown = rows.slice(0, MAX_BALANCE_ROWS);
-  const structured = { complete, accounts: shown, totals: totalsOf(shown) };
+  const totals = totalsOf(shown);
+  // A currency without a total (its sum too large to give exactly) leaves the answer incomplete.
+  if (new Set(shown.filter(row => row.balance !== null).map(row => row.currency)).size !== totals.length) complete = false;
+  const structured = { complete, accounts: shown, totals };
   return jsonResult(JSON.stringify(structured), structured);
 }
 
