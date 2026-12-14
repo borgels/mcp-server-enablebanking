@@ -3,7 +3,7 @@
 import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import { describe, expect, it, vi } from 'vitest';
 import { createEnableBankingGateway, enableBankingGatewayTools, enableBankingToolCatalog, type GatewayCallContext, type GatewayToolResult } from '../src/gateway.js';
-import { accountRows, fromCents, toCents, totalsOf } from '../src/gateway/balances.js';
+import { accountRows, fromCents, productName, toCents, totalsOf } from '../src/gateway/balances.js';
 import { parseDecimal } from '../src/enablebanking/decimal.js';
 import { dkIban, KEY } from './helpers.js';
 
@@ -230,5 +230,36 @@ describe('balance choice and sums', () => {
     expect(fromCents(123456n)).toBe(1234.56);
     const rows = Array.from({ length: 10 }, () => accountRows(null, [balance('ITAV', '0.10')])[0]!);
     expect(totalsOf(rows)).toEqual([{ currency: 'DKK', balance: 1, accounts: 10 }]);
+  });
+
+  it('gives a balance without a type the type null, ranked as OTHR', () => {
+    const rows = accountRows(null, [{ balance_amount: { amount: '5.00', currency: 'DKK' } } as never, balance('FWAV', '9.00')]);
+    expect(rows).toEqual([{ name: null, currency: 'DKK', balance: 5, balanceType: null, referenceDate: null }]);
+    expect(accountRows(null, [{ balance_type: 'x', balance_amount: { amount: '1.00', currency: 'DKK' } } as never])[0]!.balanceType).toBeNull();
+  });
+
+  it('sums large amounts in exact hundredths', () => {
+    const rows = [
+      ...accountRows(null, [balance('ITAV', '35184372088832.02')]),
+      ...accountRows(null, [balance('ITAV', '0.01')]),
+    ];
+    expect(totalsOf(rows)).toEqual([{ currency: 'DKK', balance: Number(3518437208883203n) / 100, accounts: 2 }]);
+  });
+});
+
+describe('product name', () => {
+  it('keeps a plain product name', () => {
+    expect(productName(' Erhvervskonto ', 'Opdigtet Holder ApS')).toBe('Erhvervskonto');
+    expect(productName('Konto 2', null)).toBe('Konto 2');
+  });
+
+  it('leaves out a name that holds an account number, the holder, a mail or is too long', () => {
+    expect(productName('Drift 5470 0001 2345', null)).toBeNull();
+    expect(productName(dkIban('54700001234567'), null)).toBeNull();
+    expect(productName('Lønkonto Opdigtet Holder ApS', 'Opdigtet Holder ApS')).toBeNull();
+    expect(productName('konto@example.test', null)).toBeNull();
+    expect(productName('x'.repeat(65), null)).toBeNull();
+    expect(productName('', null)).toBeNull();
+    expect(productName(null, null)).toBeNull();
   });
 });

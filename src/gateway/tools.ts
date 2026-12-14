@@ -17,7 +17,7 @@ import {
 } from '../enablebanking/format.js';
 import { problemFromSessionStatus, problemHint, problemOf, problemRetryAfterSeconds, type ProblemCode } from '../enablebanking/problems.js';
 import { maskIban, normalizeIban } from '../enablebanking/registry.js';
-import { accountRows, MAX_BALANCE_ROWS, totalsOf, type BalanceRow } from './balances.js';
+import { accountRows, MAX_BALANCE_ROWS, productName, totalsOf, type BalanceRow } from './balances.js';
 import {
   DEFAULT_RANGE_DAYS,
   MAX_RANGE_DAYS,
@@ -846,9 +846,10 @@ async function searchTransactions(
 
 /**
  * account_balances: one balance read per connected account (at most MAX_BALANCE_ROWS), as get_balances makes it, and
- * nothing else at the bank. The name is the product the host stored with the consent (never the holder's name, never
- * a number). Failures as in a search: an ended consent is the whole answer, a rate limit stops the remaining reads, an
- * account that could not be read is a row of nulls, and nothing read at all is the failure itself.
+ * nothing else at the bank. The name is the product the host stored with the consent, left out when it holds the
+ * holder's name or anything like an account number (productName). Failures as in a search: an ended consent is the
+ * whole answer, a rate limit stops the remaining reads, an account that could not be read is a row of nulls, and
+ * nothing read at all is the failure itself.
  */
 async function accountBalances(env: ToolEnvironment, credentials: CallCredentials, consent: ActiveConsent): Promise<GatewayToolResult> {
   const all = readable(credentials, consent);
@@ -859,7 +860,8 @@ async function accountBalances(env: ToolEnvironment, credentials: CallCredential
   let firstFailure: { error: unknown } | undefined;
   let anyRead = false;
   for (const account of read) {
-    const name = credentials.known.get(account)?.product ?? null;
+    const known = credentials.known.get(account);
+    const name = productName(known?.product, known?.name);
     if (stopped) {
       rows.push({ name, currency: null, balance: null, balanceType: null, referenceDate: null });
       complete = false;

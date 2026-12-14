@@ -46,6 +46,9 @@ export interface BalanceTotal {
   accounts: number;
 }
 
+/** The exact hundredths of each row's balance, so totals are summed without going through a float. */
+const CENTS = new WeakMap<BalanceRow, bigint>();
+
 function rank(code: string): number {
   const known = BALANCE_PREFERENCE.indexOf(code);
   if (known >= 0) return known;
@@ -87,7 +90,8 @@ function currencyOf(row: BalanceResource): string | null {
 }
 
 interface Candidate {
-  code: string;
+  /** The bank's code, or null when it gave none (ranked as OTHR). */
+  code: string | null;
   amount: Decimal;
   currency: string | null;
   referenceDate: string | null;
@@ -104,7 +108,7 @@ export function accountRows(name: string | null, balances: readonly BalanceResou
     const amount = parseDecimal(row?.balance_amount?.amount);
     if (!amount) continue;
     const given = typeof row.balance_type === 'string' ? row.balance_type.trim() : '';
-    const code = CODE_PATTERN.test(given) ? given : 'OTHR';
+    const code = CODE_PATTERN.test(given) ? given : null;
     const candidate: Candidate = {
       code,
       amount,
@@ -115,20 +119,25 @@ export function accountRows(name: string | null, balances: readonly BalanceResou
     const current = best.get(candidate.currency);
     if (
       !current ||
-      rank(candidate.code) < rank(current.code) ||
-      (rank(candidate.code) === rank(current.code) && (candidate.referenceDate ?? '') > (current.referenceDate ?? ''))
+      rank(candidate.code ?? 'OTHR') < rank(current.code ?? 'OTHR') ||
+      (rank(candidate.code ?? 'OTHR') === rank(current.code ?? 'OTHR') && (candidate.referenceDate ?? '') > (current.referenceDate ?? ''))
     ) {
       best.set(candidate.currency, candidate);
     }
   }
   if (best.size === 0) return [{ name, currency: null, balance: null, balanceType: null, referenceDate: null }];
-  return [...best.values()].map(candidate => ({
-    name,
-    currency: candidate.currency,
-    balance: fromCents(toCents(candidate.amount)),
-    balanceType: candidate.code,
-    referenceDate: candidate.referenceDate,
-  }));
+  return [...best.values()].map(candidate => {
+    const cents = toCents(candidate.amount);
+    const row: BalanceRow = {
+      name,
+      currency: candidate.currency,
+      balance: fromCents(cents),
+      balanceType: candidate.code,
+      referenceDate: candidate.referenceDate,
+    };
+    CENTS.set(row, cents);
+    return row;
+  });
 }
 
 /** The sum per currency of the rows with a balance, summed in hundredths; most accounts first, then by currency. */
@@ -137,11 +146,29 @@ export function totalsOf(rows: readonly BalanceRow[]): BalanceTotal[] {
   for (const row of rows) {
     if (row.balance === null) continue;
     const entry = sums.get(row.currency) ?? { cents: 0n, accounts: 0 };
-    entry.cents += BigInt(Math.round(row.balance * 100));
+    entry.cents += CENTS.get(row) ?? BigInt(Math.round(row.balance * 100));
     entry.accounts += 1;
     sums.set(row.currency, entry);
   }
   return [...sums.entries()]
     .map(([currency, entry]) => ({ currency, balance: fromCents(entry.cents), accounts: entry.accounts }))
     .sort((a, b) => b.accounts - a.accounts || (a.currency ?? '￿').localeCompare(b.currency ?? '￿'));
+}
+
+const DIGIT_RUN = /\d{5,}/;
+const IBAN_LIKE = /[A-Z]{2}\d{2}[A-Z0-9]{8,}/i;
+
+/**
+ * The product name the host stored, as a row's name, or null when it could be more than a product: it holds an
+ * account number (a run of five digits or an IBAN-like code, spaces and dashes ignored), an at sign, the holder's
+ * name as the host stored it, or is longer than 64 characters.
+ */
+export function productName(product: string | null | undefined, holder: string | null | undefined): string | null {
+  const value = typeof product === 'string' ? product.trim() : '';
+  if (!value || value.length > 64 || value.includes('@')) return null;
+  const compact = value.replace(/[\s.\-]/g, '');
+  if (DIGIT_RUN.test(compact) || IBAN_LIKE.test(compact)) return null;
+  const owner = typeof holder === 'string' ? holder.trim().toLowerCase() : '';
+  if (owner.length >= 3 && value.toLowerCase().includes(owner)) return null;
+  return value;
 }
