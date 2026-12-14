@@ -531,7 +531,11 @@ function buildEnableBankingGateway(options: EnableBankingGatewayOptions) {
       // whole values are matched: the bank's data is passed on as it came, and a text that only shares some
       // characters with the key or the session id is ordinary data.
       const final = redactResult(result, callRedactor);
-      return leaksSecret(final, callRedactor) ? withheldResult() : final;
+      if (leaksSecret(final, callRedactor)) return withheldResult();
+      // An answer in a fixed form (outputSchema) that redaction changed no longer has that form (a number replaced by
+      // the marker, or text that is no longer the JSON of the data): withheld whole rather than sent out of form.
+      if (FIXED_FORM_TOOLS.has(toolName) && final.isError !== true && !sameAnswer(result, final)) return withheldResult();
+      return final;
     },
 
     /**
@@ -1009,6 +1013,15 @@ function httpDetails(error: unknown): { status?: number; code?: string; problem?
 /** The content of a PEM key, without armour and whitespace: one of the forms the redactor removes whole. */
 function pemContent(pem: string): string {
   return pem.replace(/-----(BEGIN|END) [A-Z ]*-----/g, '').replace(/\s+/g, '');
+}
+
+/** The tools whose answer has a fixed form (outputSchema). */
+const FIXED_FORM_TOOLS: ReadonlySet<string> = new Set(enableBankingGatewayTools.filter(tool => tool.outputSchema).map(tool => tool.name));
+
+/** Whether redaction left an answer as it was: the same text and the same structured data. */
+function sameAnswer(before: GatewayToolResult, after: GatewayToolResult): boolean {
+  if (JSON.stringify(before.structuredContent) !== JSON.stringify(after.structuredContent)) return false;
+  return before.content.length === after.content.length && before.content.every((part, index) => part.text === after.content[index]?.text);
 }
 
 /**

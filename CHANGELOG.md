@@ -1,5 +1,29 @@
 # Changelog
 
+## 0.8.0 (2026-12-14)
+
+Gateway: a new tool, `account_balances`, answers "what is on our accounts?" in one call and in a fixed form.
+
+- One balance per connected account (at most 20 rows; a multi-currency account has a row per currency) with the
+  account's product name as the host stored it with the consent (never the holder's name, never an account number;
+  null when the stored name holds the holder's name, two words written like names or anything like an account number), currency, amount, balance
+  type (null when the bank gives none) and the date it refers to (null when the bank gives none), and the sum per currency (`totals`), summed in exact
+  hundredths. Of the balances the bank gives, the first type in the order ITAV, XPCD, CLAV, OPAV, ITBD, CLBD, OPBD,
+  PRCD, VALU, OTHR, INFO, then any other, FWAV last, is shown: what is available now before what is booked.
+- Balances without a stated currency are summed only when there is one; more than one has no total and makes
+  `complete` false, as they may be in different currencies.
+- An amount a number cannot hold to the hundredth is null, and a currency whose sum is that large has no total;
+  either makes `complete` false.
+- An answer that the gateway's removal of the call's own values would change (a balance equal to a value of the
+  person present, say) is withheld whole, so what leaves always has the fixed form.
+- Each account's balances are read once, as `get_balances` reads them, and nothing else at the bank; an unattended
+  call takes one read per account from the day's budget. `complete` is false when an account could not be read,
+  gave no usable balance, or there were more than 20 rows; after the bank's rate limit the remaining accounts are
+  not asked.
+- The tool's definition and catalog entry carry `outputSchema` (new optional field on `GatewayToolDefinition` and
+  `GatewayToolCatalogEntry`); the answer is `structuredContent` in that form, and the text is the same as JSON.
+- The standalone server is unchanged. No existing tool or answer changes.
+
 ## 0.7.3 (2026-12-07)
 
 Gateway: redaction of answers removes only whole secrets and their encoded forms from what goes back to the host.

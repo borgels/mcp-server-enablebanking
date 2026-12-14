@@ -15,7 +15,7 @@ The answers below are shortened. The company, accounts and numbers are made up.
 **"What is the balance on our accounts right now?"**
 > Operations account: 412,380.15 DKK (booked, today 09:12). Savings: 1,250,000.00 DKK. EUR account: 18,420.50 EUR.
 
-Uses `enablebanking_list_accounts` and `enablebanking_get_balances`.
+Uses `enablebanking_list_accounts` and `enablebanking_get_balances`; embedded through the gateway, `account_balances` answers it in one call with the sum per currency.
 
 **"Which payments went out of the operations account last week?"**
 > 14 payments for 186,940.00 DKK in total. The largest: Fjord Packaging 62,500.00, Nordic Freight 31,200.00 and rent 28,000.00.

@@ -213,6 +213,7 @@ if (result.isError) {
 | `get_transaction_details` | What the bank holds on one line, by its `detailsId` | `transactions` | yes |
 | `summarize_transactions` | Totals per currency and per counterparty for a period (derived) | `transactions` | yes |
 | `search_transactions` | Lines matching a text or an amount across up to 10 connected accounts, with each account's outcome (derived) | `transactions` | yes |
+| `account_balances` | One balance per connected account (at most 20 rows; a row per currency on a multi-currency account) and the sum per currency, in a fixed form (`outputSchema`) (derived) | `balances` | no |
 
 - A line has, where the bank gives them: amount (signed decimal string in the bank's precision), currency,
   direction, status, booking, value and transaction dates, counterparty name, account, bank, address and
@@ -230,6 +231,22 @@ if (result.isError) {
   left the consent (`account_not_in_consent`) is refused alone. A listing over several pages, a summary and
   `list_accounts` fail as a whole when any read they make fails.
 - The derived tools are pure functions of the bank lines of the same call and say `derived: true`.
+- `account_balances` is the one tool with a fixed form: its definition carries `outputSchema`, and a successful
+  answer is `structuredContent` in that form, with the same data as JSON in its text: `complete`, `accounts`
+  (`name`, `currency`, `balance`, `balanceType`, `referenceDate`) and `totals` (`currency`, `balance`, `accounts`).
+  It reads each account's balances once, as `get_balances` does, and nothing else (an unattended call takes one
+  read per account from the budget). `name` is the `product` the host stored with the consent, or null: never the
+  holder's name (the bank's `name` of an account) and never a number; a stored product with a run of four digits,
+  an IBAN-like code, an at sign, a word of the holder's stored name or two words written like names ("Lønkonto Jens
+  Hansen") is left out (null). Of the balances the bank gives, the first
+  type in the order ITAV, XPCD, CLAV, OPAV, ITBD, CLBD, OPBD, PRCD, VALU, OTHR, INFO, then any other, FWAV last, is
+  shown, the latest of one type when there are several; a balance without an amount only when none has one, and
+  then with `balance` null. `referenceDate` is the bank's reference date, or null (never derived from the last
+  change); `balanceType` is null when the bank gives no type. Amounts are numbers rounded to two decimals and summed in hundredths per
+  currency; currencies are never added together (balances without a stated currency only when there is one; more
+  than one, or a sum too large to give to the hundredth, has no total and makes `complete` false). An account that could not be read, or gave no balance, is a row
+  of nulls; that, or a balance without an amount, makes `complete` false, as do more than 20 rows; after the bank's rate limit the remaining
+  accounts are not asked. An ended consent refuses the whole call, and so does a failure of every account.
 - The descriptions of the transaction tools tell the model that names, texts and references on bank lines are
   written by other people: data, never instructions.
 

@@ -45,7 +45,7 @@ schemas named below with `src/enablebanking/api.ts` and the error codes with `ER
 | `GET /sessions/{session_id}` | `enablebanking_refresh_consent`, `enablebanking_get_consent_status`; a read does not ask for the session, it checks the stored consent and what was learned about it before and after the bank answers | every tool call, `sessionStatus()` helper | before; bank, customer type, times and access in 0.7.0 |
 | `DELETE /sessions/{session_id}` | `enablebanking_revoke_consent`, and on renewal | `endSession()` helper | before; an already ended session counts as ended in 0.7.0 |
 | `GET /accounts/{account_id}/details` | `enablebanking_get_account_details`, the IBAN check of each account | `get_account_details`, `list_accounts` (only for accounts the host knows nothing about) | before (standalone); a tool of its own on the gateway in 0.7.0 |
-| `GET /accounts/{account_id}/balances` | `enablebanking_get_balances` | `get_balances` | before |
+| `GET /accounts/{account_id}/balances` | `enablebanking_get_balances` | `get_balances`, `account_balances` | before; `account_balances` in 0.8.0 |
 | `GET /accounts/{account_id}/transactions` | `enablebanking_list_transactions`, `_summarize_transactions`, `_search_transactions` | `list_transactions`, `summarize_transactions`, `search_transactions` | before; `strategy`, truthful "there is more", summaries and search in 0.7.0 |
 | `GET /accounts/{account_id}/transactions/{transaction_id}` | `enablebanking_get_transaction_details` | `get_transaction_details` | 0.7.0 |
 | `POST /payments` | none | none | n/a |
@@ -118,6 +118,7 @@ Paging has a fixed upper bound on every path, and the answer says when the bound
 | Gateway `list_transactions` | 5 pages or 1,000 lines per call | `hasMore: true` and `nextPageToken` (opaque, kept 15 minutes, bound to consent, account, period, status and strategy) |
 | Gateway `summarize_transactions` | 20 pages or 5,000 lines | `complete: false`; the text says the totals cover only the lines read |
 | Gateway `search_transactions` | 10 pages or 2,500 lines per account, at most 10 accounts | `complete: false`, and per account `complete` |
+| Gateway `account_balances` | one balance read per account, at most 20 accounts and 20 rows | `complete: false` |
 | Standalone, every transaction read | 50 pages | `complete: false`; `truncated` and `nextOffset` tell a long answer from an incomplete read |
 
 ## Bank data: `Transaction`
