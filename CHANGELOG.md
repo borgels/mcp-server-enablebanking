@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.8.0 (2026-12-14)
+
+Gateway: a new tool, `account_balances`, answers "what is on our accounts?" in one call and in a fixed form.
+
+- One balance per connected account (at most 20 rows; a multi-currency account has a row per currency) with the
+  account's product name as the host stored it with the consent (never the holder's name, never an account
+  number), currency, amount, balance type and the date it refers to, and the sum per currency (`totals`), summed in
+  hundredths. Of the balances the bank gives, the first type in the order ITAV, XPCD, CLAV, OPAV, ITBD, CLBD, OPBD,
+  PRCD, VALU, OTHR, INFO, then any other, FWAV last, is shown: what is available now before what is booked.
+- Each account's balances are read once, as `get_balances` reads them, and nothing else at the bank; an unattended
+  call takes one read per account from the day's budget. `complete` is false when an account could not be read,
+  gave no usable balance, or there were more than 20 rows; after the bank's rate limit the remaining accounts are
+  not asked.
+- The tool's definition and catalog entry carry `outputSchema` (new optional field on `GatewayToolDefinition` and
+  `GatewayToolCatalogEntry`); the answer is `structuredContent` in that form, and the text is the same as JSON.
+- The standalone server is unchanged. No existing tool or answer changes.
+
 ## 0.7.3 (2026-12-07)
 
 Gateway: redaction of answers removes only whole secrets and their encoded forms from what goes back to the host.

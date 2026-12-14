@@ -507,7 +507,7 @@ describe('gateway: catalog and surface', () => {
     const mine = gw.tools;
     mine[0]!.description = 'changed';
     mine.pop();
-    expect(gw.tools).toHaveLength(7);
+    expect(gw.tools).toHaveLength(8);
     expect(gw.tools[0]!.description).not.toBe('changed');
   });
 
@@ -527,7 +527,9 @@ describe('gateway: catalog and surface', () => {
       'get_transaction_details',
       'summarize_transactions',
       'search_transactions',
+      'account_balances',
     ]);
+    expect(byName.account_balances).toMatchObject({ exposure: 'balances', transactionDetails: false, derived: true });
     expect(byName.get_account_details).toMatchObject({ exposure: 'balances', transactionDetails: false, derived: false });
     expect(byName.get_transaction_details).toMatchObject({ exposure: 'transactions', transactionDetails: true, derived: false });
     expect(byName.summarize_transactions).toMatchObject({ exposure: 'transactions', transactionDetails: true, derived: true });
@@ -546,7 +548,7 @@ describe('gateway: catalog and surface', () => {
     for (const entry of enableBankingToolCatalog) {
       const { calls, fetchImpl } = stubApi();
       const input: Record<string, string> =
-        entry.name === 'list_accounts'
+        entry.name === 'list_accounts' || entry.name === 'account_balances'
           ? {}
           : entry.name === 'search_transactions'
             ? { query: 'faktura' }

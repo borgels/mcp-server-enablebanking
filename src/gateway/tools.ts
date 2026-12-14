@@ -17,6 +17,7 @@ import {
 } from '../enablebanking/format.js';
 import { problemFromSessionStatus, problemHint, problemOf, problemRetryAfterSeconds, type ProblemCode } from '../enablebanking/problems.js';
 import { maskIban, normalizeIban } from '../enablebanking/registry.js';
+import { accountRows, MAX_BALANCE_ROWS, totalsOf, type BalanceRow } from './balances.js';
 import {
   DEFAULT_RANGE_DAYS,
   MAX_RANGE_DAYS,
@@ -177,6 +178,7 @@ interface Period {
 
 export type ParsedCall =
   | { tool: 'list_accounts' }
+  | { tool: 'account_balances' }
   | { tool: 'get_balances' | 'get_account_details'; account: string }
   | { tool: 'get_transaction_details'; account: string; transaction: string }
   | { tool: 'list_transactions'; account: string; period: Period; pageToken?: string }
@@ -267,6 +269,7 @@ export function parseCall(toolName: string, input: GatewayJsonObject = {}, now: 
   const base = { tool: spec.name, exposure: spec.exposure };
 
   if (spec.name === 'list_accounts') return { ok: true, target: base, call: { tool: 'list_accounts' } };
+  if (spec.name === 'account_balances') return { ok: true, target: base, call: { tool: 'account_balances' } };
 
   if (spec.name === 'search_transactions') {
     let accounts: string[] | undefined;
@@ -574,6 +577,7 @@ export function bankReads(call: ParsedCall, credentials: CallCredentials, consen
       .slice(0, MAX_LIST_ACCOUNTS)
       .filter(id => !credentials.known.has(id)).length;
   }
+  if (call.tool === 'account_balances') return readable(credentials, consent).slice(0, MAX_BALANCE_ROWS).length;
   if (call.tool === 'search_transactions') return (call.accounts ?? readable(credentials, consent).slice(0, MAX_SEARCH_ACCOUNTS)).length;
   if (call.tool === 'list_transactions' && call.pageToken) return 0;
   return 1;
@@ -840,6 +844,49 @@ async function searchTransactions(
   return jsonResult(`${matches.length} matching transaction(s) in ${perAccount.filter(entry => entry.read).length} account(s).${partial}`, structured);
 }
 
+/**
+ * account_balances: one balance read per connected account (at most MAX_BALANCE_ROWS), as get_balances makes it, and
+ * nothing else at the bank. The name is the product the host stored with the consent (never the holder's name, never
+ * a number). Failures as in a search: an ended consent is the whole answer, a rate limit stops the remaining reads, an
+ * account that could not be read is a row of nulls, and nothing read at all is the failure itself.
+ */
+async function accountBalances(env: ToolEnvironment, credentials: CallCredentials, consent: ActiveConsent): Promise<GatewayToolResult> {
+  const all = readable(credentials, consent);
+  const read = all.slice(0, MAX_BALANCE_ROWS);
+  const rows: BalanceRow[] = [];
+  let complete = all.length <= read.length;
+  let stopped: ProblemCode | undefined;
+  let firstFailure: { error: unknown } | undefined;
+  let anyRead = false;
+  for (const account of read) {
+    const name = credentials.known.get(account)?.product ?? null;
+    if (stopped) {
+      rows.push({ name, currency: null, balance: null, balanceType: null, referenceDate: null });
+      complete = false;
+      continue;
+    }
+    try {
+      const own = accountRows(name, await env.client.getBalances(account, env.presence));
+      anyRead = true;
+      if (own.some(row => row.balance === null)) complete = false;
+      rows.push(...own);
+    } catch (error) {
+      const problem = problemOf(error) ?? 'upstream_error';
+      env.onProblem?.(problem);
+      if (CONSENT_OVER.has(problem)) throw error;
+      firstFailure ??= { error };
+      rows.push({ name, currency: null, balance: null, balanceType: null, referenceDate: null });
+      complete = false;
+      if (problem === 'rate_limited') stopped = problem;
+    }
+  }
+  if (firstFailure && !anyRead) throw firstFailure.error;
+  if (rows.length > MAX_BALANCE_ROWS) complete = false;
+  const shown = rows.slice(0, MAX_BALANCE_ROWS);
+  const structured = { complete, accounts: shown, totals: totalsOf(shown) };
+  return jsonResult(JSON.stringify(structured), structured);
+}
+
 /** Runs a call that passed every check. `start` is where a continued listing goes on. */
 export function runTool(
   env: ToolEnvironment,
@@ -851,6 +898,8 @@ export function runTool(
   switch (call.tool) {
     case 'list_accounts':
       return listAccounts(env, credentials, consent);
+    case 'account_balances':
+      return accountBalances(env, credentials, consent);
     case 'get_balances':
       return getBalances(env, call.account);
     case 'get_account_details':
