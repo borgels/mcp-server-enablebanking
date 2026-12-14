@@ -243,7 +243,8 @@ if (result.isError) {
   shown, the latest of one type when there are several; a balance without an amount only when none has one, and
   then with `balance` null. `referenceDate` is the bank's reference date, or null (never derived from the last
   change); `balanceType` is null when the bank gives no type. Amounts are numbers rounded to two decimals and summed in hundredths per
-  currency; currencies are never added together. An account that could not be read, or gave no balance, is a row
+  currency; currencies are never added together (balances without a stated currency only when there is one; more
+  than one, or a sum too large to give to the hundredth, has no total and makes `complete` false). An account that could not be read, or gave no balance, is a row
   of nulls; that, or a balance without an amount, makes `complete` false, as do more than 20 rows; after the bank's rate limit the remaining
   accounts are not asked. An ended consent refuses the whole call, and so does a failure of every account.
 - The descriptions of the transaction tools tell the model that names, texts and references on bank lines are

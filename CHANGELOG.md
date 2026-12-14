@@ -10,6 +10,8 @@ Gateway: a new tool, `account_balances`, answers "what is on our accounts?" in o
   type (null when the bank gives none) and the date it refers to (null when the bank gives none), and the sum per currency (`totals`), summed in exact
   hundredths. Of the balances the bank gives, the first type in the order ITAV, XPCD, CLAV, OPAV, ITBD, CLBD, OPBD,
   PRCD, VALU, OTHR, INFO, then any other, FWAV last, is shown: what is available now before what is booked.
+- Balances without a stated currency are summed only when there is one; more than one has no total and makes
+  `complete` false, as they may be in different currencies.
 - An amount a number cannot hold to the hundredth is null, and a currency whose sum is that large has no total;
   either makes `complete` false.
 - An answer that the gateway's removal of the call's own values would change (a balance equal to a value of the

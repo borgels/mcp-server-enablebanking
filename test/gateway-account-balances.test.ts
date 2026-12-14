@@ -211,6 +211,15 @@ describe('account_balances', () => {
     expect(data.totals).toEqual([]);
   });
 
+  it('is incomplete with no total for more than one balance without a stated currency', async () => {
+    const plain = (amount: string) => [{ balance_type: 'ITAV', balance_amount: { amount } }];
+    const { fetchImpl } = api({ [A]: plain('100.00'), [B]: plain('200.00') });
+    const data = answer(await gateway(fetchImpl).callTool('account_balances', {}, context([A, B], KNOWN)));
+    expect(data.complete).toBe(false);
+    expect(data.totals).toEqual([]);
+    expect(data.accounts.map(row => row.balance)).toEqual([100, 200]);
+  });
+
   it('refuses input', async () => {
     const { fetchImpl } = api({ [A]: [] });
     expect((await gateway(fetchImpl).callTool('account_balances', { account: A }, context([A]))).errorCode).toBe('invalid_input');
@@ -254,6 +263,8 @@ describe('balance choice and sums', () => {
       { currency: 'DKK', balance: 1, accounts: 1 },
       { currency: null, balance: 4, accounts: 1 },
     ]);
+    const unknown = [...rows, ...accountRows(null, [{ balance_type: 'ITAV', balance_amount: { amount: '2.00' } }])];
+    expect(totalsOf(unknown)).toEqual([{ currency: 'DKK', balance: 1, accounts: 1 }]);
   });
 
   it('rounds to hundredths half away from zero and sums without float drift', () => {

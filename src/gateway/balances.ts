@@ -151,7 +151,8 @@ export function accountRows(name: string | null, balances: readonly BalanceResou
 
 /**
  * The sum per currency of the rows with a balance, summed in hundredths; most accounts first, then by currency. A
- * currency whose sum a number cannot hold to the hundredth has no total (the caller marks the answer incomplete).
+ * currency whose sum a number cannot hold to the hundredth has no total, nor have balances without a stated currency
+ * when there are more than one (they may be in different currencies); the caller marks the answer incomplete.
  */
 export function totalsOf(rows: readonly BalanceRow[]): BalanceTotal[] {
   const sums = new Map<string | null, { cents: bigint; accounts: number }>();
@@ -163,7 +164,7 @@ export function totalsOf(rows: readonly BalanceRow[]): BalanceTotal[] {
     sums.set(row.currency, entry);
   }
   return [...sums.entries()]
-    .filter(([, entry]) => exactCents(entry.cents))
+    .filter(([currency, entry]) => exactCents(entry.cents) && (currency !== null || entry.accounts === 1))
     .map(([currency, entry]) => ({ currency, balance: fromCents(entry.cents), accounts: entry.accounts }))
     .sort((a, b) => b.accounts - a.accounts || (a.currency ?? '￿').localeCompare(b.currency ?? '￿'));
 }
